@@ -283,8 +283,9 @@ def validate(ctx: PbiContext, click_ctx: click.Context, full: bool) -> None:
 def reload(ctx: PbiContext, click_ctx: click.Context) -> None:
     """Sync PBIR changes to Power BI Desktop.
 
-    Saves and closes the open .pbip in Desktop, re-applies any PBIR
-    changes that Desktop's save would overwrite, then reopens the file.
+    Saves and closes the open .pbip in Desktop, re-applies every PBIR
+    file changed on disk since Desktop opened (Desktop's save would
+    overwrite them), then reopens the file.
 
     Requires pywin32: pip install pbi-cli-tool[reload]
     """
