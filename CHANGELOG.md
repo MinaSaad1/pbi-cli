@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Report-path auto-detection no longer picks an arbitrary `.Report` folder when several sit in the same directory. A `.pbip` in that directory decides which one (its `artifacts[].report.path`, falling back to the file name); if that still leaves more than one, the command stops with an error listing the candidates and asking for `--path` ([#26](https://github.com/MinaSaad1/pbi-cli/issues/26)).
+- Running a report command inside a `.Report` folder, or anywhere under it, now always targets that report, even when sibling reports exist. Folder names ending in `.report` (any case) are recognised.
+- "No PBIR report found" now says what to do. A folder with only a `.pbix` explains that report commands need a Power BI project (File > Save as > Power BI project files), and a PBIR-Legacy report (a single `report.json`, no `definition/` folder) explains how to convert it to PBIR by saving in a current Power BI Desktop ([#31](https://github.com/MinaSaad1/pbi-cli/issues/31)).
+- `--path` also accepts a `.pbip` file, and gives the same guidance when pointed at a `.pbix` or a PBIR-Legacy `.Report` folder.
+
 ## [3.12.0] - 2026-09-18
 
 First PyPI release since 3.11.1, so it also ships the 3.11.2 fixes below.
