@@ -54,8 +54,12 @@ pbi measure create "Total Revenue" -e "SUM(Fact_Sales[Total_Revenue])" -t Fact_S
 ```
 
 **After adding measures directly to a TMDL file** (without `pbi connect`):
-close and reopen the `.pbip` file in Power BI Desktop. Desktop only reads TMDL
-on file open — it does not hot-reload TMDL changes made on disk.
+on Power BI Desktop August 2026 or later, ask the user to click **Apply
+external changes** in the banner Desktop shows after it detects the saved file
+change (have them Save in Desktop first, since applying discards unsaved
+Desktop edits). On older releases, or if no banner appears, close and reopen
+the `.pbip` file in Desktop (or run `pbi report reload`). See
+https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-external-editing
 
 **Checklist before opening Desktop:**
 - Every `--field`, `--value`, `--indicator` reference points to a real measure or column in the TMDL
