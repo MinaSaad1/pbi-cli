@@ -1,6 +1,9 @@
 """Close and reopen Power BI Desktop to sync PBIR file changes.
 
-Power BI Desktop does not auto-detect PBIR file changes on disk.
+Power BI Desktop releases before August 2026 do not detect PBIR file
+changes on disk. August 2026 and later show an "Apply external changes"
+banner instead (see the power-bi-report skill); this close-and-reopen path
+remains the fallback for older releases and cases the banner does not cover.
 When pbi-cli writes to report JSON files while Desktop has the .pbip
 open, Desktop's in-memory state overwrites CLI changes on save.
 

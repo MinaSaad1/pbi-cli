@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Docs
+- README, `power-bi-report` and `power-bi-visuals` skills now say that Power BI Desktop August 2026 and later detect saved PBIP report and semantic model file changes and offer an **Apply external changes** banner. The skills tell Claude to ask the user to click it, and keep `pbi report reload` as the fallback for older releases and cases the banner does not cover. The old "Desktop does not detect PBIR/TMDL changes" statements are removed. Source: [Microsoft Learn](https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-external-editing).
+
 ## [3.12.0] - 2026-09-18
 
 First PyPI release since 3.11.1, so it also ships the 3.11.2 fixes below.

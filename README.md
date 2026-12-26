@@ -180,6 +180,11 @@ Ask Claude to build and manage your Power BI reports. No connection needed -- wo
   <img src="https://raw.githubusercontent.com/MinaSaad1/pbi-cli/master/assets/auto-sync.svg" alt="Desktop Auto-Sync" width="850"/>
 </p>
 
+Two ways to get CLI edits into an open Desktop session:
+
+- **Power BI Desktop August 2026 or later:** Desktop detects saved changes to PBIP report and semantic model files and shows an **Apply external changes** banner. Save in Desktop before running write commands, run them with `--no-sync`, then click the banner. Applying discards unsaved Desktop changes (Desktop warns first) and resets filters. See [Microsoft Learn: Edit Power BI Desktop project files outside Power BI Desktop](https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-external-editing).
+- **Older Desktop releases, or when the banner does not appear:** auto-sync (or `pbi report reload`) saves and closes Desktop, re-applies the PBIR edits, and reopens the `.pbip`, as shown above.
+
 <details>
 <summary><b>Configuration details</b></summary>
 
