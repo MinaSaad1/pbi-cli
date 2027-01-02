@@ -6,7 +6,7 @@ open, Desktop's in-memory state overwrites CLI changes on save.
 
 This module uses a safe **save-first-then-rewrite** pattern:
 
-  1. Snapshot recently modified PBIR files (our changes)
+  1. Snapshot PBIR files changed on disk since Desktop started (our changes)
   2. Close Desktop WITH save (preserves user's unsaved modeling work)
   3. Re-apply our PBIR snapshots (Desktop's save overwrote them)
   4. Reopen Desktop with the .pbip file
@@ -58,8 +58,20 @@ def sync_desktop(
             ),
         }
 
-    info = _find_desktop_process(pbip_hint)
+    windows = _list_desktop_windows()
+    info = _select_desktop_window(windows, pbip_hint, definition_path)
     if info is None:
+        if windows:
+            # A silent "not running" here read as success while nothing synced.
+            return {
+                "status": "manual",
+                "method": "pywin32",
+                "message": (
+                    "Power BI Desktop is running but the file it has open could not be "
+                    "identified as this report. Save in Desktop, close it, and reopen the "
+                    ".pbip (e.g. double-click it) so pbi-cli can sync it."
+                ),
+            }
         return {
             "status": "skipped",
             "method": "pywin32",
@@ -70,8 +82,13 @@ def sync_desktop(
     pbip_path = info["pbip_path"]
     pid = info["pid"]
 
-    # Step 1: Snapshot our PBIR changes (files modified in the last 5 seconds)
-    snapshots = _snapshot_recent_changes(definition_path)
+    # Step 1: Snapshot our PBIR changes. Anything changed on disk since Desktop
+    # started is newer than what Desktop loaded, and its save would overwrite it.
+    # A fixed 5-second window lost every edit older than that (#24). Without a
+    # start time, take the whole folder: disk wins for the report layer.
+    start_time = info.get("start_time")
+    since = min(start_time, time.time() - 5.0) if start_time is not None else 0.0
+    snapshots = _snapshot_recent_changes(definition_path, since=since)
 
     # Step 2: Close Desktop WITH save (Enter = Save button)
     close_err = _close_with_save(hwnd, pid)
@@ -96,8 +113,13 @@ def sync_desktop(
 def _snapshot_recent_changes(
     definition_path: str | Path | None,
     max_age_seconds: float = 5.0,
+    since: float | None = None,
 ) -> dict[Path, bytes]:
-    """Read files modified within *max_age_seconds* under *definition_path*."""
+    """Read files under *definition_path* modified at or after a cutoff.
+
+    The cutoff is *since* (a Unix timestamp) when given, otherwise
+    ``now - max_age_seconds``.
+    """
     if definition_path is None:
         return {}
 
@@ -105,13 +127,12 @@ def _snapshot_recent_changes(
     if not defn.is_dir():
         return {}
 
-    now = time.time()
+    cutoff = since if since is not None else time.time() - max_age_seconds
     snapshots: dict[Path, bytes] = {}
 
     for fpath in defn.rglob("*.json"):
         try:
-            age = now - fpath.stat().st_mtime
-            if age <= max_age_seconds:
+            if fpath.stat().st_mtime >= cutoff:
                 snapshots[fpath] = fpath.read_bytes()
         except OSError:
             continue
@@ -124,6 +145,8 @@ def _restore_snapshots(snapshots: dict[Path, bytes]) -> list[str]:
     restored: list[str] = []
     for fpath, content in snapshots.items():
         try:
+            # Desktop's save can remove a folder it does not know about.
+            fpath.parent.mkdir(parents=True, exist_ok=True)
             fpath.write_bytes(content)
             restored.append(fpath.name)
         except OSError:
@@ -179,18 +202,83 @@ def _hint_matches(hint_parts: set[str], pbip_path: str) -> bool:
     return PureWindowsPath(pbip_path).stem.lower().strip() in hint_parts
 
 
-def _find_desktop_process(
+def _title_file_stem(title: str) -> str | None:
+    """Lowercased name of the file shown in a Desktop main-window title.
+
+    Desktop titles its main window ``<file name> - Power BI Desktop`` (with a
+    leading ``*`` in some versions when there are unsaved changes). Anything
+    else, including the ``Microsoft Power BI Desktop`` save prompt, gives None.
+    """
+    if " - " not in title:
+        return None
+    name, suffix = title.rsplit(" - ", 1)
+    if "power bi desktop" not in suffix.lower():
+        return None
+    name = name.strip().lstrip("*").strip()
+    if name.lower().endswith(".pbip"):
+        name = name[: -len(".pbip")].strip()
+    return name.lower() or None
+
+
+def _pbip_candidates(
     pbip_hint: str | Path | None,
-) -> dict[str, Any] | None:
-    """Find the PBI Desktop window, its PID, and the .pbip file it has open."""
+    definition_path: str | Path | None,
+) -> list[Path]:
+    """The .pbip files that could own the report being synced.
+
+    Used only when Desktop's command line does not name the open file. A .pbip
+    sits next to its ``.Report`` folder; one whose ``artifacts`` point at a
+    different report is excluded.
+    """
+    report_dir: Path | None = None
+    if definition_path is not None:
+        defn = Path(definition_path)
+        report_dir = defn.parent if defn.name.lower() == "definition" else defn
+    elif pbip_hint is not None:
+        hint = Path(pbip_hint)
+        if hint.suffix.lower() == ".pbip":
+            return [hint] if hint.is_file() else []
+        report_dir = hint
+    if report_dir is None or not report_dir.parent.is_dir():
+        return []
+
+    candidates: list[Path] = []
+    for pbip in sorted(report_dir.parent.glob("*.pbip")):
+        reports = _pbip_report_dirs(pbip)
+        if reports is None or any(_same_path(r, report_dir) for r in reports):
+            candidates.append(pbip)
+    return candidates
+
+
+def _pbip_report_dirs(pbip: Path) -> list[Path] | None:
+    """Report folders a .pbip's ``artifacts`` reference, or None if unreadable."""
+    try:
+        data = json.loads(pbip.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
+        return None
+    dirs: list[Path] = []
+    for artifact in data["artifacts"]:
+        report = artifact.get("report") if isinstance(artifact, dict) else None
+        if isinstance(report, dict) and isinstance(report.get("path"), str):
+            dirs.append(pbip.parent / report["path"])
+    return dirs or None
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
+def _list_desktop_windows() -> list[dict[str, Any]]:
+    """Visible, titled top-level windows owned by a PBIDesktop process."""
     import win32gui
     import win32process
 
-    hint_parts: set[str] | None = None
-    if pbip_hint is not None:
-        hint_parts = _hint_tokens(pbip_hint)
-
-    matches: list[dict[str, Any]] = []
+    windows: list[dict[str, Any]] = []
 
     def callback(hwnd: int, _: Any) -> bool:
         if not win32gui.IsWindowVisible(hwnd):
@@ -208,23 +296,14 @@ def _find_desktop_process(
         if "pbidesktop" not in exe_path.lower():
             return True
 
-        pbip_path = cmd_info.get("pbip")
-        if pbip_path is None:
-            return True
-
-        if hint_parts is not None:
-            if not _hint_matches(hint_parts, pbip_path):
-                return True
-
-        matches.append(
-            {
-                "hwnd": hwnd,
-                "pid": pid,
-                "title": title,
-                "exe_path": exe_path,
-                "pbip_path": pbip_path,
-            }
-        )
+        window: dict[str, Any] = {"hwnd": hwnd, "pid": pid, "title": title, "exe_path": exe_path}
+        if "pbip" in cmd_info:
+            window["pbip"] = cmd_info["pbip"]
+        try:
+            window["start_time"] = float(cmd_info["start"])
+        except (KeyError, ValueError):
+            pass
+        windows.append(window)
         return True
 
     try:
@@ -232,18 +311,74 @@ def _find_desktop_process(
     except Exception:
         pass
 
-    return matches[0] if matches else None
+    return windows
+
+
+def _select_desktop_window(
+    windows: list[dict[str, Any]],
+    pbip_hint: str | Path | None,
+    definition_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Pick the Desktop window that has the hinted project open.
+
+    The command line is the strong signal, but it only names a file Desktop was
+    *launched* with. A file opened via File > Open, or a second file opened in
+    the same process, is not on it (#25). The window title then names the open
+    file; it is weaker (a name, not a path), so it is accepted only when it maps
+    to exactly one .pbip next to this report and exactly one window matches.
+    A title that contradicts the command line marks the command line as stale.
+    """
+    hint_parts = _hint_tokens(pbip_hint) if pbip_hint is not None else None
+    candidates: list[Path] | None = None
+
+    cmd_matches: list[dict[str, Any]] = []
+    title_matches: list[dict[str, Any]] = []
+    for window in windows:
+        title_stem = _title_file_stem(window.get("title", ""))
+        pbip_path = window.get("pbip")
+        if pbip_path is not None:
+            cmd_stem = PureWindowsPath(pbip_path).stem.lower().strip()
+            stale = title_stem is not None and title_stem != cmd_stem
+            if not stale and (hint_parts is None or _hint_matches(hint_parts, pbip_path)):
+                cmd_matches.append({**window, "pbip_path": pbip_path, "matched_by": "command_line"})
+                continue
+
+        if title_stem is None:
+            continue
+        if candidates is None:
+            candidates = _pbip_candidates(pbip_hint, definition_path)
+        resolved = [c for c in candidates if c.stem.lower().strip() == title_stem]
+        if len(resolved) == 1:
+            title_matches.append(
+                {**window, "pbip_path": str(resolved[0]), "matched_by": "window_title"}
+            )
+
+    if cmd_matches:
+        return cmd_matches[0]
+    if len(title_matches) == 1:
+        return title_matches[0]
+    return None
+
+
+def _find_desktop_process(
+    pbip_hint: str | Path | None,
+    definition_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Find the PBI Desktop window, its PID, and the .pbip file it has open."""
+    return _select_desktop_window(_list_desktop_windows(), pbip_hint, definition_path)
 
 
 _PS_PROCESS_QUERY = (
     '$p = Get-CimInstance Win32_Process -Filter "ProcessId=%d"; '
-    "if ($p) { [pscustomobject]@{ exe = $p.ExecutablePath; cmd = $p.CommandLine } "
+    "if ($p) { $s = $null; "
+    "if ($p.CreationDate) { $s = ([DateTimeOffset]$p.CreationDate).ToUnixTimeSeconds() }; "
+    "[pscustomobject]@{ exe = $p.ExecutablePath; cmd = $p.CommandLine; start = $s } "
     "| ConvertTo-Json -Compress }"
 )
 
 
 def _get_process_info(pid: int) -> dict[str, str] | None:
-    """Get exe path and .pbip file from a process command line.
+    """Get exe path, .pbip file and start time (Unix seconds) for a process.
 
     Uses PowerShell's ``Get-CimInstance Win32_Process`` rather than ``wmic``.
     WMIC was deprecated in 2021 and is **no longer present** on Windows 11
@@ -284,6 +419,8 @@ def _get_process_info(pid: int) -> dict[str, str] | None:
         return None
 
     result: dict[str, str] = {"exe": str(exe)}
+    if data.get("start") is not None:
+        result["start"] = str(data["start"])
     for part in str(data.get("cmd") or "").split('"'):
         part = part.strip()
         if part.lower().endswith(".pbip"):

@@ -93,6 +93,8 @@ pbi report reload
 Power BI Desktop's Developer Mode auto-detects TMDL changes but not PBIR
 changes. This command saves and closes the open `.pbip` in Desktop, re-applies
 any PBIR edits that Desktop's save would overwrite, then reopens the file.
+Every report file changed on disk since Desktop opened is re-applied, so disk
+wins for those files: unsaved Desktop edits to the same files are replaced.
 
 Requires the `reload` optional dependency (installs `pywin32`):
 `pip install pbi-cli-tool[reload]`

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `pbi report reload` no longer lets Desktop's save overwrite report edits made on disk. Before closing Desktop, sync snapshotted only PBIR files modified in the last 5 seconds, so edits made earlier (by Claude writing files directly, or by commands run with `--no-sync`) were not snapshotted, and the save Desktop performs on close wrote its in-memory state over them. Sync now snapshots every definition file changed since the Desktop process started, restores it after the save, and recreates folders the save removed ([#24](https://github.com/MinaSaad1/pbi-cli/issues/24)).
+- Desktop discovery no longer reports "Power BI Desktop is not running" when the `.pbip` was opened via File > Open or the recent-files list. The open file was read only from the process command line, which then holds just the executable (or a different file Desktop was launched with). When the command line does not name the hinted project, the main-window title is used instead, accepted only when it maps to exactly one `.pbip` next to the report whose `artifacts` point at that report, and only when exactly one window matches. A title that contradicts the command line now marks the command line as stale instead of trusting it ([#25](https://github.com/MinaSaad1/pbi-cli/issues/25)).
+- When a Desktop window exists but its open file cannot be identified, sync now says so and explains how to fix it, instead of the "not running" message that read as success.
+
 ## [3.12.0] - 2026-09-18
 
 First PyPI release since 3.11.1, so it also ships the 3.11.2 fixes below.
