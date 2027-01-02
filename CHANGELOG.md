@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `pbi report set-theme` now registers a custom theme the way Power BI Desktop saves it. The `RegisteredResources` item was written as `{"type": 202, "path": "BaseThemes/<file>.json"}`: `202` is not a value in the `ResourcePackageItemType` enum of Microsoft's report.json schema, and the path pointed at a folder the file was never copied to. The item is now `{"name": "<file>.json", "path": "<file>.json", "type": "CustomTheme"}`, matching the physical file at `StaticResources/RegisteredResources/<file>.json`, and `themeCollection.customTheme.name` points at that item ([#27](https://github.com/MinaSaad1/pbi-cli/issues/27)).
+- Re-applying or switching themes is idempotent: the previous custom theme item is replaced (and its superseded file removed), so `report.json` never lists more than one. Items left by older pbi-cli versions (`type: 202`) are repaired on the next `set-theme`.
+- `customTheme.reportVersionAtImport` copies the form the base theme already uses, so reports on report schema 3.x get the required `{visual, report, page}` object instead of a bare string.
+- `pbi report get-theme` resolves the theme file by its registered file name first, falling back to the display name used by older pbi-cli versions.
+
 ## [3.12.0] - 2026-09-18
 
 First PyPI release since 3.11.1, so it also ships the 3.11.2 fixes below.

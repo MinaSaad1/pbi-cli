@@ -845,7 +845,9 @@ class TestThemeSet:
         report_data = _read(sample_report / "report.json")
         custom = report_data["themeCollection"].get("customTheme")
         assert custom is not None
-        assert custom["name"] == "Teal"
+        # Desktop registers the custom theme by its resource file name
+        assert custom["name"] == "Teal.json"
+        assert custom["type"] == "RegisteredResources"
 
     def test_theme_set_adds_resource_package_entry(
         self, sample_report: Path, tmp_path: Path
@@ -875,6 +877,83 @@ class TestThemeSet:
         names = [i["name"] for i in items]
         # No duplicate entries for the same file
         assert names.count("Stable.json") == 1
+
+    def test_theme_set_item_matches_desktop_format(
+        self, sample_report: Path, tmp_path: Path
+    ) -> None:
+        """Regression for #27: item path is the file name, type is CustomTheme.
+
+        Matches what Power BI Desktop saves (report schema 3.2.0) and the
+        ResourcePackageItemType enum in Microsoft's report.json schema.
+        """
+        theme_file = self._make_theme_file(tmp_path, name="Ocean")
+        theme_set(sample_report, theme_file)
+        report_data = _read(sample_report / "report.json")
+        reg = next(p for p in report_data["resourcePackages"] if p["name"] == "RegisteredResources")
+        theme_items = [i for i in reg["items"] if i["type"] == "CustomTheme"]
+        assert theme_items == [{"name": "Ocean.json", "path": "Ocean.json", "type": "CustomTheme"}]
+        assert not any(i["path"].startswith("BaseThemes/") for i in reg["items"])
+        resources = sample_report.parent / "StaticResources" / "RegisteredResources"
+        assert (resources / "Ocean.json").exists()
+
+    def test_theme_set_replaces_previous_custom_theme(
+        self, sample_report: Path, tmp_path: Path
+    ) -> None:
+        """Applying a second theme leaves exactly one CustomTheme item."""
+        theme_set(sample_report, self._make_theme_file(tmp_path, name="First"))
+        theme_set(sample_report, self._make_theme_file(tmp_path, name="Second"))
+        report_data = _read(sample_report / "report.json")
+        reg = next(p for p in report_data["resourcePackages"] if p["name"] == "RegisteredResources")
+        theme_items = [i for i in reg["items"] if i["type"] == "CustomTheme"]
+        assert [i["name"] for i in theme_items] == ["Second.json"]
+        resources = sample_report.parent / "StaticResources" / "RegisteredResources"
+        assert not (resources / "First.json").exists()
+        assert report_data["themeCollection"]["customTheme"]["name"] == "Second.json"
+
+    def test_theme_set_repairs_legacy_wrong_item(self, sample_report: Path, tmp_path: Path) -> None:
+        """Items written by older pbi-cli (type 202, BaseThemes/ path) are replaced."""
+        report_path = sample_report / "report.json"
+        data = _read(report_path)
+        data["resourcePackages"] = [
+            {
+                "name": "RegisteredResources",
+                "type": "RegisteredResources",
+                "items": [
+                    {"name": "Logo.png", "path": "Logo.png", "type": "Image"},
+                    {"name": "Old.json", "type": 202, "path": "BaseThemes/Old.json"},
+                ],
+            }
+        ]
+        _write(report_path, data)
+        theme_set(sample_report, self._make_theme_file(tmp_path, name="New"))
+        reg = next(
+            p for p in _read(report_path)["resourcePackages"] if p["name"] == "RegisteredResources"
+        )
+        assert reg["items"] == [
+            {"name": "Logo.png", "path": "Logo.png", "type": "Image"},
+            {"name": "New.json", "path": "New.json", "type": "CustomTheme"},
+        ]
+
+    def test_theme_set_mirrors_object_report_version(self, tmp_path: Path) -> None:
+        """Schema 3.x needs reportVersionAtImport as an object; copy the base theme's form."""
+        definition = tmp_path / "V3.Report" / "definition"
+        definition.mkdir(parents=True)
+        version = {"visual": "2.6.0", "report": "3.1.0", "page": "2.3.0"}
+        _write(
+            definition / "report.json",
+            {
+                "themeCollection": {
+                    "baseTheme": {
+                        "name": "CY26SU02",
+                        "reportVersionAtImport": version,
+                        "type": "SharedResources",
+                    }
+                }
+            },
+        )
+        theme_set(definition, self._make_theme_file(tmp_path, name="Obj"))
+        custom = _read(definition / "report.json")["themeCollection"]["customTheme"]
+        assert custom["reportVersionAtImport"] == version
 
     def test_theme_set_missing_theme_file_raises(self, sample_report: Path, tmp_path: Path) -> None:
         """Referencing a theme file that does not exist raises PbiCliError."""

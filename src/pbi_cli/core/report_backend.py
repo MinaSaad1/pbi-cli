@@ -485,65 +485,87 @@ def page_set_visibility(
 # ---------------------------------------------------------------------------
 
 
+# Resource item type Power BI uses for a custom theme in ``resourcePackages``.
+# Source: ResourcePackageItemType enum in Microsoft's report.json schema,
+# github.com/microsoft/json-schemas/tree/main/fabric/item/report/definition/report
+_CUSTOM_THEME_ITEM_TYPE = "CustomTheme"
+# Numeric code older pbi-cli versions wrote by mistake (not a valid schema value).
+_LEGACY_THEME_ITEM_TYPE = 202
+
+
+def _is_custom_theme_item(item: dict[str, Any]) -> bool:
+    """True for a custom theme item, including ones written by older pbi-cli."""
+    item_type = item.get("type")
+    return item_type in (_CUSTOM_THEME_ITEM_TYPE, _LEGACY_THEME_ITEM_TYPE)
+
+
 def theme_set(definition_path: Path, theme_path: Path) -> dict[str, Any]:
-    """Apply a custom theme JSON to the report."""
+    """Apply a custom theme JSON to the report.
+
+    Mirrors what Power BI Desktop saves: the file is copied to
+    ``StaticResources/RegisteredResources/<file>.json`` and registered in
+    ``report.json`` as a ``RegisteredResources`` item whose ``name`` and
+    ``path`` are the file name and whose ``type`` is ``CustomTheme``.
+    ``themeCollection.customTheme.name`` points at that same item name.
+
+    Re-applying is idempotent: any previously registered custom theme item
+    is replaced, so the report never holds more than one.
+    """
     if not theme_path.exists():
         raise PbiCliError(f"Theme file not found: {theme_path}")
 
     theme_data = _read_json(theme_path)
     report_json_path = definition_path / "report.json"
     report_data = _read_json(report_json_path)
+    file_name = theme_path.name
 
-    # Set custom theme
+    report_folder = definition_path.parent
+    resources_dir = report_folder / "StaticResources" / "RegisteredResources"
+
+    # Drop any previously registered custom theme (items and stale files).
+    resource_packages: list[dict[str, Any]] = list(report_data.get("resourcePackages") or [])
+    registered: dict[str, Any] | None = None
+    for pkg in resource_packages:
+        if pkg.get("name") == "RegisteredResources":
+            registered = pkg
+            break
+    if registered is None:
+        registered = {
+            "name": "RegisteredResources",
+            "type": "RegisteredResources",
+            "items": [],
+        }
+        resource_packages.append(registered)
+
+    kept: list[dict[str, Any]] = []
+    for item in registered.get("items", []) or []:
+        if _is_custom_theme_item(item):
+            old_file = Path(str(item.get("path", ""))).name
+            if old_file and old_file != file_name:
+                stale = resources_dir / old_file
+                if stale.is_file():
+                    stale.unlink()
+            continue
+        kept.append(item)
+    kept.append({"name": file_name, "path": file_name, "type": _CUSTOM_THEME_ITEM_TYPE})
+    registered["items"] = kept
+    report_data["resourcePackages"] = resource_packages
+
+    # reportVersionAtImport is a string in report schema < 3.0.0 and an
+    # object {visual, report, page} from 3.0.0 on. Copy the base theme's form
+    # so the custom theme matches whatever schema the report already uses.
     theme_collection = report_data.get("themeCollection", {})
+    base_version = theme_collection.get("baseTheme", {}).get("reportVersionAtImport")
     theme_collection["customTheme"] = {
-        "name": theme_data.get("name", theme_path.stem),
-        "reportVersionAtImport": "5.55",
+        "name": file_name,
+        "reportVersionAtImport": base_version if base_version else "5.55",
         "type": "RegisteredResources",
     }
     report_data["themeCollection"] = theme_collection
 
-    # Copy theme file to RegisteredResources if needed
-    report_folder = definition_path.parent
-    resources_dir = report_folder / "StaticResources" / "RegisteredResources"
     resources_dir.mkdir(parents=True, exist_ok=True)
-    theme_dest = resources_dir / theme_path.name
+    theme_dest = resources_dir / file_name
     theme_dest.write_text(theme_path.read_text(encoding="utf-8"), encoding="utf-8")
-
-    # Update resource packages in report.json
-    resource_packages = report_data.get("resourcePackages", [])
-    found = False
-    for pkg in resource_packages:
-        if pkg.get("name") == "RegisteredResources":
-            found = True
-            items = pkg.get("items", [])
-            # Add or update theme entry
-            theme_item = {
-                "name": theme_path.name,
-                "type": 202,
-                "path": f"BaseThemes/{theme_path.name}",
-            }
-            existing_names = {i["name"] for i in items}
-            if theme_path.name not in existing_names:
-                items.append(theme_item)
-            pkg["items"] = items
-            break
-
-    if not found:
-        resource_packages.append(
-            {
-                "name": "RegisteredResources",
-                "type": "RegisteredResources",
-                "items": [
-                    {
-                        "name": theme_path.name,
-                        "type": 202,
-                        "path": f"BaseThemes/{theme_path.name}",
-                    }
-                ],
-            }
-        )
-    report_data["resourcePackages"] = resource_packages
 
     _write_json(report_json_path, report_data)
 
@@ -580,10 +602,18 @@ def theme_get(definition_path: Path) -> dict[str, Any]:
 
     if custom_theme_info:
         custom_theme_name = custom_theme_info.get("name")
-        # Try to load from RegisteredResources
         report_folder = definition_path.parent
         resources_dir = report_folder / "StaticResources" / "RegisteredResources"
-        if resources_dir.is_dir():
+        # customTheme.name is the registered item name (the file name, as
+        # Desktop saves it). Older pbi-cli wrote the theme's display name, so
+        # fall back to matching the "name" field inside each theme file.
+        direct = resources_dir / Path(str(custom_theme_name or "")).name
+        if custom_theme_name and direct.is_file():
+            try:
+                theme_data = _read_json(direct)
+            except Exception:
+                theme_data = None
+        if theme_data is None and resources_dir.is_dir():
             for candidate in resources_dir.glob("*.json"):
                 try:
                     parsed = _read_json(candidate)
@@ -592,6 +622,8 @@ def theme_get(definition_path: Path) -> dict[str, Any]:
                         break
                 except Exception:
                     continue
+        if theme_data is not None and theme_data.get("name"):
+            custom_theme_name = theme_data["name"]
 
     return {
         "base_theme": base_theme,
