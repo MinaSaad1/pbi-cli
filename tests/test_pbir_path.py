@@ -413,3 +413,191 @@ def test_validate_valid_page_with_no_visuals_dir(tmp_path: Path) -> None:
     errors = validate_report_structure(definition)
 
     assert errors == []
+
+
+# ---------------------------------------------------------------------------
+# resolve_report_path -- multiple reports, nested CWD, unsupported formats
+# (issues #26 and #31)
+# ---------------------------------------------------------------------------
+
+
+def _write_pbip(folder: Path, name: str, report_path: str | None = None) -> Path:
+    """Write a .pbip file whose artifact points at *report_path*."""
+    content: dict[str, object] = {"version": "1.0"}
+    if report_path is not None:
+        content["artifacts"] = [{"report": {"path": report_path}}]
+    pbip = folder / f"{name}.pbip"
+    pbip.write_text(json.dumps(content))
+    return pbip
+
+
+def test_multiple_reports_without_pbip_is_ambiguous(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two .Report folders and no way to choose: error lists both (#26)."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    scaffold_valid_pbir(tmp_path, "Beta")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path()
+
+    message = str(exc.value.message)
+    assert "Alpha.Report" in message
+    assert "Beta.Report" in message
+    assert "--path" in message
+
+
+def test_multiple_reports_prefers_single_pbip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one .pbip in the folder, its report wins over other .Report folders."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    beta = scaffold_valid_pbir(tmp_path, "Beta")
+    _write_pbip(tmp_path, "Beta")
+    monkeypatch.chdir(tmp_path)
+
+    assert resolve_report_path() == beta.resolve()
+
+
+def test_multiple_reports_and_multiple_pbips_is_ambiguous(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two complete projects side by side: refuse to guess."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    scaffold_valid_pbir(tmp_path, "Beta")
+    _write_pbip(tmp_path, "Alpha")
+    _write_pbip(tmp_path, "Beta")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path()
+
+    assert "--path" in str(exc.value.message)
+
+
+def test_pbip_artifact_path_beats_stem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A .pbip whose report artifact is named differently is still honoured."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    sales = scaffold_valid_pbir(tmp_path, "Sales")
+    _write_pbip(tmp_path, "Project", report_path="Sales.Report")
+    monkeypatch.chdir(tmp_path)
+
+    assert resolve_report_path() == sales.resolve()
+
+
+def test_cwd_is_report_folder_with_siblings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running inside Beta.Report must use Beta, not a sibling (#31, #26)."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    beta = scaffold_valid_pbir(tmp_path, "Beta")
+    monkeypatch.chdir(beta.parent)
+
+    assert resolve_report_path() == beta.resolve()
+
+
+def test_cwd_inside_report_definition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Running from deep inside a report's definition folder resolves to it."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    beta = scaffold_valid_pbir(tmp_path, "Beta")
+    page = add_page(beta, "Page1")
+    monkeypatch.chdir(page)
+
+    assert resolve_report_path() == beta.resolve()
+
+
+def test_cwd_is_report_folder_lowercase_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder named 'x.report' is still recognised as a report folder."""
+    definition = tmp_path / "Sales.report" / "definition"
+    definition.mkdir(parents=True)
+    (definition / "report.json").write_text(_REPORT_JSON)
+    monkeypatch.chdir(definition.parent)
+
+    assert resolve_report_path() == definition.resolve()
+
+
+def test_legacy_report_format_gives_actionable_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PBIR-Legacy .Report (report.json, no definition/) explains the fix (#31)."""
+    legacy = tmp_path / "Old.Report"
+    legacy.mkdir()
+    (legacy / "report.json").write_text("{}")
+    (legacy / "definition.pbir").write_text("{}")
+    _write_pbip(tmp_path, "Old")
+    monkeypatch.chdir(legacy)
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path()
+
+    message = str(exc.value.message)
+    assert "PBIR-Legacy" in message
+    assert "Old.Report" in message
+
+
+def test_pbix_only_gives_actionable_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A folder with only a .pbix explains that PBIP is required (#31)."""
+    (tmp_path / "Sales.pbix").write_bytes(b"PK")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path()
+
+    message = str(exc.value.message)
+    assert "Sales.pbix" in message
+    assert ".pbip" in message
+    assert "Save as" in message
+
+
+def test_default_error_mentions_pbix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The generic not-found error tells .pbix users what to do."""
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path()
+
+    assert ".pbix" in str(exc.value.message)
+
+
+def test_explicit_pbip_file(tmp_path: Path) -> None:
+    """--path may point at the .pbip file itself."""
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    beta = scaffold_valid_pbir(tmp_path, "Beta")
+    pbip = _write_pbip(tmp_path, "Beta")
+
+    assert resolve_report_path(explicit_path=str(pbip)) == beta.resolve()
+
+
+def test_explicit_pbix_file_gives_actionable_error(tmp_path: Path) -> None:
+    pbix = tmp_path / "Sales.pbix"
+    pbix.write_bytes(b"PK")
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path(explicit_path=str(pbix))
+
+    assert ".pbip" in str(exc.value.message)
+
+
+def test_explicit_legacy_report_folder(tmp_path: Path) -> None:
+    legacy = tmp_path / "Old.Report"
+    legacy.mkdir()
+    (legacy / "report.json").write_text("{}")
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path(explicit_path=str(legacy))
+
+    assert "PBIR-Legacy" in str(exc.value.message)
+
+
+def test_explicit_parent_with_multiple_reports_is_ambiguous(tmp_path: Path) -> None:
+    scaffold_valid_pbir(tmp_path, "Alpha")
+    scaffold_valid_pbir(tmp_path, "Beta")
+
+    with pytest.raises(ReportNotFoundError) as exc:
+        resolve_report_path(explicit_path=str(tmp_path))
+
+    message = str(exc.value.message)
+    assert "Alpha.Report" in message and "Beta.Report" in message
