@@ -90,9 +90,22 @@ Requires the `preview` optional dependency: `pip install pbi-cli-tool[preview]`
 pbi report reload
 ```
 
-Power BI Desktop's Developer Mode auto-detects TMDL changes but not PBIR
-changes. This command saves and closes the open `.pbip` in Desktop, re-applies
-any PBIR edits that Desktop's save would overwrite, then reopens the file.
+There are two ways to get on-disk changes into an open Desktop session:
+
+1. **Desktop August 2026 or later: the "Apply external changes" banner.**
+   Desktop detects saved changes to PBIP report and semantic model files and
+   shows a banner. Ask the user to click **Apply external changes**. Desktop
+   then reloads the affected report, semantic model, or both, without closing.
+   Before you write, ask the user to **Save** in Desktop: applying the banner
+   discards unsaved Desktop changes (Desktop warns first), and saving in
+   Desktop before applying overwrites your file edits. Reloading also resets
+   filters. Use `--no-sync` on write commands when relying on the banner,
+   otherwise auto-sync still closes and reopens Desktop.
+   Source: https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-external-editing
+2. **Older Desktop releases, `.pbix` files, or when the banner does not
+   appear: `pbi report reload`.** This command saves and closes the open
+   `.pbip` in Desktop, re-applies any PBIR edits that Desktop's save would
+   overwrite, then reopens the file.
 
 Requires the `reload` optional dependency (installs `pywin32`):
 `pip install pbi-cli-tool[reload]`
