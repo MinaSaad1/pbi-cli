@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Docs
+- New [troubleshooting guide](TROUBLESHOOTING.md), organised by the error you see: `.pbix` vs `.pbip`, PBIR vs PBIR-Legacy, "No PBIR report found", several `.Report` folders and `--path`, Desktop detection and ports, .NET and pythonnet loading, skills install, reload and sync, themes, and what to include in a bug report. Linked from the README.
+
 ## [3.12.0] - 2026-09-18
 
 First PyPI release since 3.11.1, so it also ships the 3.11.2 fixes below.

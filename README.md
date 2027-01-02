@@ -63,6 +63,8 @@ Open Power BI Desktop with a `.pbix` file, run the three commands above, and sta
 
 > **Requires:** Windows with Python 3.10+ and Power BI Desktop running.
 
+Stuck on an error such as "No PBIR report found"? See the [troubleshooting guide](TROUBLESHOOTING.md).
+
 <details>
 <summary><b>Alternative: give Claude the repo URL</b></summary>
 
